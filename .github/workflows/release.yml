@@ -1,0 +1,56 @@
+name: Release Rust plugin
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Проверить тег и версию в plugin.json
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import json; print(json.load(open("plugin.json", encoding="utf-8"))["version"])')"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "Тег ${GITHUB_REF_NAME} не совпадает с version=${VERSION} в plugin.json" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl,armv7-unknown-linux-musleabihf
+          components: rust-src
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Установить cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: Собрать arm64 и armv7
+        env:
+          RUSTFLAGS: "-Clink-self-contained=no -Ctarget-feature=+crt-static"
+          RUSTC_BOOTSTRAP: "1"
+        run: |
+          set -euo pipefail
+          cargo zigbuild --release --locked -Zbuild-std=std,panic_abort --target aarch64-unknown-linux-musl
+          cargo zigbuild --release --locked -Zbuild-std=std,panic_abort --target armv7-unknown-linux-musleabihf
+
+      - name: Упаковать архивы и SHA256SUMS
+        run: python3 scripts/pack.py
+
+      - name: Опубликовать GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes --verify-tag
+          gh release upload "${GITHUB_REF_NAME}" dist/jarvis-plugin-arm64.zip dist/jarvis-plugin-armv7.zip dist/SHA256SUMS --clobber

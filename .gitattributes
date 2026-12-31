@@ -1,0 +1,4 @@
+# Текст в репозитории храним с LF, чтобы ZIP собирался одинаково на Windows и в CI
+* text=auto eol=lf
+*.zip binary
+*.png binary

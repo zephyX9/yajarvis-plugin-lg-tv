@@ -1,0 +1,13 @@
+# Сборка
+target/
+dist/
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+
+# Системное
+.DS_Store
+Thumbs.db
+desktop.ini
