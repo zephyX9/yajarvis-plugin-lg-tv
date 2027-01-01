@@ -1,4 +1,5 @@
 mod apps;
+mod duck;
 mod net;
 mod parse;
 mod tv;
@@ -19,6 +20,8 @@ struct Config {
     mac: String,
     opts: Opts,
     aliases: Vec<(String, String)>,
+    /// на сколько приглушать на время разговора, 0 — не приглушать
+    duck: i64,
 }
 
 fn config(s: &Map<String, Value>) -> Config {
@@ -27,6 +30,7 @@ fn config(s: &Map<String, Value>) -> Config {
     Config {
         ip: text("ip"),
         mac: text("mac"),
+        duck: s.get("duck").and_then(Value::as_f64).unwrap_or(10.0).clamp(0.0, 100.0) as i64,
         opts: Opts {
             short: flag("short_commands", false),
             apps: flag("apps_without_tv", true),
@@ -45,6 +49,8 @@ struct Saved {
     creds: Creds,
     macs: Vec<String>,
     ip: String,
+    /// приглушено сейчас: (было, поставили)
+    duck: Option<(i64, i64)>,
 }
 
 fn load() -> Saved {
@@ -54,13 +60,14 @@ fn load() -> Saved {
         creds: Creds { key: s("key"), cert: s("cert") },
         macs: v["macs"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).collect(),
         ip: s("ip").unwrap_or_default(),
+        duck: v["duck"][0].as_i64().zip(v["duck"][1].as_i64()),
     }
 }
 
 fn store(s: &Saved) {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    let v = json!({"key": s.creds.key, "cert": s.creds.cert, "macs": s.macs, "ip": s.ip});
+    let v = json!({"key": s.creds.key, "cert": s.creds.cert, "macs": s.macs, "ip": s.ip, "duck": s.duck.map(|(a, b)| [a, b])});
     let write = || -> std::io::Result<()> {
         let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open("state.tmp")?;
         f.write_all(v.to_string().as_bytes())?;
@@ -74,6 +81,7 @@ struct Core {
     config: RwLock<Config>,
     saved: RwLock<Saved>,
     conn: Mutex<Option<(Tv, Instant)>>,
+    events: tokio::sync::mpsc::UnboundedSender<duck::Event>,
 }
 
 const OFF: &str = "Телевизор выключен или не отвечает по сети.";
@@ -229,9 +237,22 @@ impl Core {
                 }
                 done("Телевизор уже включён.")
             }
-            PowerOff => { tv.request("system/turnOff", json!({})).await?; done("Выключаю телевизор.") }
+            PowerOff => {
+                // иначе телевизор запомнит приглушённую громкость
+                self.unduck(tv).await;
+                tv.request("system/turnOff", json!({})).await?; done("Выключаю телевизор.")
+            }
             ScreenOff => { tv.request("com.webos.service.tvpower/power/turnOffScreen", json!({})).await?; done("Погасил экран.") }
             ScreenOn => { tv.request("com.webos.service.tvpower/power/turnOnScreen", json!({})).await?; done("Включил экран.") }
+            Volume(delta) if self.ducked().is_some() => {
+                // идёт разговор: меняем громкость, которая вернётся после него
+                let new = self.retarget(|old| old + delta);
+                done(&format!("Громкость телевизора {new}."))
+            }
+            VolumeSet(n) if self.ducked().is_some() => {
+                let new = self.retarget(|_| i64::from(n));
+                done(&format!("Громкость телевизора {new}."))
+            }
             Volume(delta) => {
                 let (now, _) = Self::volume(tv).await?;
                 if now >= 0 {
@@ -287,7 +308,7 @@ impl Core {
             }
             StatusPower => done(if Self::power_state(tv).await? == "Screen Off" { "Телевизор включён, но экран погашен." } else { "Телевизор включён." }),
             StatusVolume => {
-                let (v, muted) = Self::volume(tv).await?;
+                let (v, muted) = self.heard(tv).await?;
                 done(&match (v, muted) {
                     (v, _) if v < 0 => "Телевизор не сообщает громкость: звук идёт на внешнее устройство.".to_string(),
                     (v, true) => format!("Звук на телевизоре выключен, громкость {v}."),
@@ -297,7 +318,7 @@ impl Core {
             StatusApp => done(&format!("На телевизоре открыто: {}.", Self::current(tv).await?)),
             StatusAll => {
                 let app = Self::current(tv).await?;
-                let (v, muted) = Self::volume(tv).await?;
+                let (v, muted) = self.heard(tv).await?;
                 let sound = if muted { "звук выключен".to_string() } else if v < 0 { "звук на внешнем устройстве".into() } else { format!("громкость {v}") };
                 done(&format!("Телевизор включён, открыто: {app}, {sound}."))
             }
@@ -452,6 +473,10 @@ impl Plugin for LgTv {
 
     fn request(&self, method: &str, params: Value) -> Response<'_> {
         let method = method.to_owned();
+        // Порядок событий важен, поэтому ставим их в очередь сразу, а не в параллельной задаче.
+        if method == "event" && let Some(event) = duck::Event::parse(params["type"].as_str().unwrap_or("")) {
+            let _ = self.0.events.send(event);
+        }
         Box::pin(async move {
             match method.as_str() {
                 "command" => {
@@ -505,11 +530,17 @@ impl Plugin for LgTv {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
     process::serve_rpc(|init, _host| {
-        Ok(Box::new(LgTv(Arc::new(Core {
+        let (events, queue) = tokio::sync::mpsc::unbounded_channel();
+        let core = Arc::new(Core {
             config: RwLock::new(config(&init.settings)),
             saved: RwLock::new(load()),
             conn: Mutex::new(None),
-        }))))
+            events,
+        });
+        // если процесс перезапустили посреди разговора, вернуть громкость
+        if core.saved.read().unwrap().duck.is_some() { let _ = core.events.send(duck::Event::End); }
+        tokio::spawn(duck::worker(core.clone(), queue));
+        Ok(Box::new(LgTv(core)))
     })
     .await
 }

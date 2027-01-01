@@ -109,6 +109,26 @@ async def main():
     check("magic packet", pkt == b"\xff" * 6 + bytes.fromhex("aabbccddeeff") * 16, pkt[:12])
     await asyncio.sleep(1.5)
     r = await say("включи телевизор"); check("уже включён", r["result"] == "Телевизор уже включён.", r)
+    # приглушение на время разговора
+    async def event(kind, wait=0.6):
+        await pl.call("event", {"type": kind}); await asyncio.sleep(wait)
+    VOL.update(v=30, mute=False)
+    await event("dialog.listening"); check("приглушил на 10", VOL["v"] == 20, VOL)
+    await event("dialog.listening"); check("повтор не приглушает дважды", VOL["v"] == 20, VOL)
+    await event("dialog.ended", 0.3); await event("dialog.listening", 1.5); check("новый разговор сразу — остаётся тихо", VOL["v"] == 20, VOL)
+    r = await tool(action="status"); check("статус называет обычную громкость", "громкость 30" in r["result"], r)
+    await event("dialog.ended", 1.8); check("вернул громкость", VOL["v"] == 30, VOL)
+    await event("dialog.listening"); r = await say("сделай громче на телевизоре")
+    check("громче во время разговора", r["result"] == "Громкость телевизора 33." and VOL["v"] == 20, (r, VOL))
+    await event("dialog.ended", 1.8); check("вернул уже 33", VOL["v"] == 33, VOL)
+    await event("dialog.listening"); VOL["v"] = 50; await event("dialog.ended", 1.8); check("пульт главнее", VOL["v"] == 50, VOL)
+    await event("dialog.listening"); await say("выключи телевизор"); check("перед выключением вернул", VOL["v"] == 50, VOL)
+    await event("dialog.ended", 1.8)
+    VOL.update(v=5); await event("dialog.listening"); check("не ниже нуля", VOL["v"] == 0, VOL)
+    await event("dialog.ended", 1.8); check("вернул 5", VOL["v"] == 5, VOL)
+    MODE["state"] = "Active Standby"; n = len(LOG); await event("dialog.listening"); await event("dialog.ended", 1.5)
+    check("выключенный не трогаем", not any("setVolume" in u for u, _ in LOG[n:]), LOG[n:])
+    MODE["state"] = "Active"
     # телевизор пропал из сети
     s1.close(); s2.close(); await s1.wait_closed(); await s2.wait_closed()
     r = await say("что открыто на телевизоре"); check("нет связи", "выключен или не отвечает" in str(r["result"]), r)

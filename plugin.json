@@ -1,7 +1,7 @@
 {
   "id": "lg-tv",
   "name": "Телевизор LG",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Голосовое управление телевизором LG (webOS): питание, громкость, приложения, пауза и перемотка, входы, пульт.",
   "author": "zephyX9",
   "homepage": "https://github.com/zephyX9/yajarvis-plugin-lg-tv",
@@ -13,8 +13,8 @@
   "types": ["home"],
   "icon": "play",
   "min_core": "0.11.2",
-  "provides": ["tools", "commands"],
-  "permissions": ["tools", "commands"],
+  "provides": ["tools", "commands", "events"],
+  "permissions": ["tools", "commands", "events"],
   "command_prefixes": [
     "телевизор", "телек", "телик", "на телевизоре", "на телеке",
     "включи ютуб", "открой ютуб", "включи youtube", "открой youtube", "включи нетфликс", "открой нетфликс",
@@ -30,6 +30,7 @@
     { "key": "short_commands", "label": "Короткие команды — телевизору", "type": "bool", "default": false, "hint": "«Сделай громче», «пауза», «назад» без слова «телевизор» управляют телевизором, а не колонкой." },
     { "key": "apps_without_tv", "label": "Приложения без слова «телевизор»", "type": "bool", "default": true, "hint": "«Открой нетфликс», «включи ютуб» — на телевизоре." },
     { "key": "volume_step", "label": "Шаг громкости", "type": "number", "min": 1, "max": 20, "default": 3 },
+    { "key": "duck", "label": "Приглушать на время разговора", "type": "number", "min": 0, "max": 100, "default": 10, "hint": "На сколько делений убавить телевизор, пока вы говорите с Джарвисом. 0 — не приглушать." },
     { "key": "aliases", "label": "Свои названия приложений", "type": "table", "max_items": 50, "add_label": "Добавить название",
       "columns": [ { "key": "phrase", "label": "Как говорю" }, { "key": "app", "label": "Приложение на телевизоре" } ],
       "fields": [ { "key": "phrase", "label": "Как говорю", "type": "text" }, { "key": "app", "label": "Название приложения", "type": "text" } ] }
