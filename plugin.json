@@ -1,8 +1,8 @@
 {
   "id": "lg-tv",
-  "name": "Телевизор LG webOS",
+  "name": "Телевизор webOS",
   "version": "1.1.0",
-  "description": "Голосовое управление телевизорами LG на webOS: питание, громкость, приложения, пауза и перемотка, входы, пульт.",
+  "description": "Голосовое управление телевизорами на webOS (LG, Hyundai и другие): питание, громкость, приложения, пауза и перемотка, входы, пульт.",
   "author": "zephyX9",
   "homepage": "https://github.com/zephyX9/yajarvis-plugin-lg-tv",
   "kind": "rust",

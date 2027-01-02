@@ -66,7 +66,7 @@ def build_zip(files: dict[str, bytes]) -> bytes:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Собрать архивы плагина Телевизор LG для YaJarvis и SHA256SUMS")
+    ap = argparse.ArgumentParser(description="Собрать архивы плагина Телевизор webOS для YaJarvis и SHA256SUMS")
     ap.add_argument("--arm64", type=Path, help="бинарник arm64 (по умолчанию из target/ после cargo zigbuild)")
     ap.add_argument("--armv7", type=Path, help="бинарник armv7 (по умолчанию из target/ после cargo zigbuild)")
     ap.add_argument("--out", type=Path, default=ROOT / "dist", help="папка для релизных файлов (по умолчанию dist/)")
